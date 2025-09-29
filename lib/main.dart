@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:google_mobile_ads/google_mobile_ads.dart';
+import 'widgets/brand_logo.dart'; // LOGO rozeti
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -11,12 +12,7 @@ void main() async {
   runApp(const CarRefulApp());
 }
 
-/// 🚗 Car Reful — Yakıt Maliyet Hesaplayıcı (CarQuery + AdMob)
-/// - M3 arayüz, responsive
-/// - Yıl > Marka > Model (CarQuery API)
-/// - Model seçilince tüketim + yakıt türü otomatik
-/// - HESAPLA → araba animasyonu + rewarded interstitial
-/// - Altta banner + footer (created: oniklotho)
+/// 🚗 Car Reful — Profesyonel Yakıt Hesaplayıcı
 class CarRefulApp extends StatelessWidget {
   const CarRefulApp({super.key});
   @override
@@ -24,7 +20,7 @@ class CarRefulApp extends StatelessWidget {
     const seed = Color(0xFF0EA5E9);
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'Car Reful',
+      title: 'Yakıt Krş Hesaplama',
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(seedColor: seed),
@@ -34,68 +30,76 @@ class CarRefulApp extends StatelessWidget {
           fillColor: Color(0xFFF7FAFC),
           isDense: true,
         ),
+        cardTheme: const CardThemeData(
+          margin: EdgeInsets.zero,
+          elevation: 0,
+          surfaceTintColor: Colors.transparent,
+        ),
       ),
-      home: const FuelCalculatorScreen(),
+      home: const FuelScreen(),
     );
   }
 }
 
-class FuelCalculatorScreen extends StatefulWidget {
-  const FuelCalculatorScreen({super.key});
+class FuelScreen extends StatefulWidget {
+  const FuelScreen({super.key});
   @override
-  State<FuelCalculatorScreen> createState() => _FuelCalculatorScreenState();
+  State<FuelScreen> createState() => _FuelScreenState();
 }
 
-class _FuelCalculatorScreenState extends State<FuelCalculatorScreen>
+class _FuelScreenState extends State<FuelScreen>
     with SingleTickerProviderStateMixin {
-  // --- Controllers
-  final _fuelPriceCtrl = TextEditingController(text: '45');
-  final _cityConsCtrl = TextEditingController(text: '9.0');
-  final _hwyConsCtrl = TextEditingController(text: '6.5');
-  final _distanceCtrl = TextEditingController(text: '50');
-  final _monthlyKmCtrl = TextEditingController(text: '1000');
+  // — Hızlı Hesap girişleri
+  final _fuelPriceCtrl = TextEditingController(text: '45'); // TL/L
+  final _oneWayKmCtrl = TextEditingController(text: '30'); // tek yön km
+  final _consCtrl = TextEditingController(text: '7.5'); // L/100km
+  final _monthlyKmCtrl = TextEditingController(text: '1000'); // opsiyonel
 
-  double _cityShare = 0.6; // 0..1
-  double _correctionPct = 0.0; // -0.15..+0.30
+  bool _roundTrip = true;
   FuelType _fuelType = FuelType.gasoline;
 
-  // --- CarQuery seçimleri
+  // — Araç Seçimi
   int? _year;
-  bool _loadingYears = false, _loadingMakes = false, _loadingModels = false, _loadingTrims = false;
+  bool _loadingYears = false,
+      _loadingMakes = false,
+      _loadingModels = false,
+      _loadingTrims = false;
   List<int> _years = [];
   Make? _make;
   List<Make> _makes = [];
   Model? _model;
   List<Model> _models = [];
 
-  // --- Animasyon
+  // — Animasyon
   late final AnimationController _carAnim;
   late final Animation<double> _carMove;
 
-  // --- Ads
+  // — Ads
   BannerAd? _bannerAd;
   bool _isBannerReady = false;
   RewardedInterstitialAd? _rewardedInterstitial;
 
-  bool _showResults = false;
-  FuelResult? _result;
+  // — Sonuç
+  FuelReport? _report;
 
   @override
   void initState() {
     super.initState();
-    _carAnim = AnimationController(vsync: this, duration: const Duration(milliseconds: 1400));
+    _carAnim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    );
     _carMove = CurvedAnimation(parent: _carAnim, curve: Curves.easeInOutCubic);
-    _bootstrapYears();
     _loadBanner();
     _loadRewardedInterstitial();
+    _bootstrapYears(); // hazırlanmış dursun
   }
 
   @override
   void dispose() {
     _fuelPriceCtrl.dispose();
-    _cityConsCtrl.dispose();
-    _hwyConsCtrl.dispose();
-    _distanceCtrl.dispose();
+    _oneWayKmCtrl.dispose();
+    _consCtrl.dispose();
     _monthlyKmCtrl.dispose();
     _carAnim.dispose();
     _bannerAd?.dispose();
@@ -103,15 +107,20 @@ class _FuelCalculatorScreenState extends State<FuelCalculatorScreen>
     super.dispose();
   }
 
-  // --- Ads helpers
+  // — Ads
   void _loadBanner() {
     _bannerAd = BannerAd(
       adUnitId: AdIds.bannerUnitId,
       request: const AdRequest(),
       size: AdSize.banner,
       listener: BannerAdListener(
-        onAdLoaded: (ad) { if (mounted) setState(() { _isBannerReady = true; }); },
-        onAdFailedToLoad: (ad, error) { ad.dispose(); if (mounted) setState(() { _isBannerReady = false; }); },
+        onAdLoaded: (_) {
+          if (mounted) setState(() => _isBannerReady = true);
+        },
+        onAdFailedToLoad: (ad, _) {
+          ad.dispose();
+          if (mounted) setState(() => _isBannerReady = false);
+        },
       ),
     )..load();
   }
@@ -121,527 +130,831 @@ class _FuelCalculatorScreenState extends State<FuelCalculatorScreen>
       adUnitId: AdIds.rewardedInterstitialUnitId,
       request: const AdRequest(),
       rewardedInterstitialAdLoadCallback: RewardedInterstitialAdLoadCallback(
-        onAdLoaded: (ad) { _rewardedInterstitial = ad; },
-        onAdFailedToLoad: (error) { _rewardedInterstitial = null; },
+        onAdLoaded: (ad) => _rewardedInterstitial = ad,
+        onAdFailedToLoad: (_) => _rewardedInterstitial = null,
       ),
     );
   }
 
-  // --- CarQuery akışı
+  // — vPIC (NHTSA)
   Future<void> _bootstrapYears() async {
-    setState(() => _loadingYears = true);
+    if (mounted) setState(() => _loadingYears = true);
     try {
-      final yr = await CarQueryService.getYears();
+      final yr = await VehicleDataService.getYears();
       final list = [for (int y = yr.max; y >= math.max(yr.max - 24, yr.min); y--) y];
+      if (!mounted) return;
       setState(() { _years = list; _year = list.first; });
       await _loadMakes();
     } catch (e) {
-      _snack('Yıl verisi alınamadı. İnternetini kontrol et.');
       final now = DateTime.now().year;
-      setState(() { _years = [for (int y = now; y > now - 10; y--) y]; _year = _years.first; });
+      if (!mounted) return;
+      setState(() {
+        _years = [for (int y = now; y > now - 10; y--) y];
+        _year = _years.first;
+      });
+      _snack('Yıl listesi yerelde hazırlandı.');
       await _loadMakes();
     } finally {
-      setState(() => _loadingYears = false);
+      if (mounted) setState(() => _loadingYears = false);
     }
   }
 
   Future<void> _loadMakes() async {
     if (_year == null) return;
-    setState(() { _loadingMakes = true; _make = null; _model = null; _models = []; });
+    if (mounted) {
+      setState(() {
+        _loadingMakes = true;
+        _make = null;
+        _model = null;
+        _models = [];
+      });
+    }
     try {
-      _makes = await CarQueryService.getMakes(year: _year!);
+      final list = await VehicleDataService.getMakes(year: _year!);
+      if (!mounted) return;
+      _makes = list;
+      if (_makes.isEmpty) _snack('Bu yıl için marka verisi bulunamadı.');
     } catch (e) {
-      _snack('Markalar alınamadı.');
+      if (!mounted) return;
       _makes = [];
+      _snack('Markalar yüklenemedi: $e');
     } finally {
-      setState(() => _loadingMakes = false);
+      if (mounted) setState(() => _loadingMakes = false);
     }
   }
 
   Future<void> _loadModels() async {
     if (_make == null) return;
-    setState(() { _loadingModels = true; _model = null; });
+    if (mounted) {
+      setState(() {
+        _loadingModels = true;
+        _model = null;
+      });
+    }
     try {
-      _models = await CarQueryService.getModels(makeId: _make!.id, year: _year);
+      final list =
+          await VehicleDataService.getModels(makeName: _make!.display, year: _year);
+      if (!mounted) return;
+      _models = list;
+      if (_models.isEmpty) _snack('Bu seçim için model bulunamadı.');
     } catch (e) {
-      _snack('Modeller alınamadı.');
+      if (!mounted) return;
       _models = [];
+      _snack('Modeller yüklenemedi: $e');
     } finally {
-      setState(() => _loadingModels = false);
+      if (mounted) setState(() => _loadingModels = false);
     }
   }
 
-  Future<void> _applyBestTrim() async {
-    if (_make == null || _model == null) return;
-    setState(() => _loadingTrims = true);
+  Future<void> _applyBestTrimToInputs() async {
+    // vPIC trim/tüketim vermez — kullanıcı girdisiyle devam.
+    if (mounted) setState(() => _loadingTrims = true);
     try {
-      final trims = await CarQueryService.getTrims(makeId: _make!.id, modelName: _model!.name, year: _year);
-      if (trims.isNotEmpty) {
-        final t = trims.first;
-        setState(() {
-          _fuelType = FuelTypeX.fromLabel(t.fuelTypeLabel);
-          if (t.cityLper100 != null) _cityConsCtrl.text = _num(t.cityLper100!);
-          if (t.hwyLper100 != null) _hwyConsCtrl.text = _num(t.hwyLper100!);
-        });
-      }
-    } catch (e) {
-      _snack('Teknik özellikler alınamadı (trim). Elle girebilirsin.');
+      _snack('Bu kaynak trim verisi sağlamaz. Tüketimi elle girebilirsiniz.');
     } finally {
-      setState(() => _loadingTrims = false);
+      if (mounted) setState(() => _loadingTrims = false);
     }
   }
 
+  // — Hesapla
   void _calculate() {
-    // Rewarded interstitial göster (hazırsa)
     if (_rewardedInterstitial != null) {
-      _rewardedInterstitial!.fullScreenContentCallback = FullScreenContentCallback(
-        onAdDismissedFullScreenContent: (ad) { ad.dispose(); _loadRewardedInterstitial(); },
-        onAdFailedToShowFullScreenContent: (ad, error) { ad.dispose(); _loadRewardedInterstitial(); },
+      _rewardedInterstitial!.fullScreenContentCallback =
+          FullScreenContentCallback(
+        onAdDismissedFullScreenContent: (ad) {
+          ad.dispose();
+          _loadRewardedInterstitial();
+        },
+        onAdFailedToShowFullScreenContent: (ad, _) {
+          ad.dispose();
+          _loadRewardedInterstitial();
+        },
       );
-      _rewardedInterstitial!.show(onUserEarnedReward: (AdWithoutView ad, RewardItem reward) {});
+      _rewardedInterstitial!.show(onUserEarnedReward: (_, __) {});
       _rewardedInterstitial = null;
     }
 
-    final p = double.tryParse(_fuelPriceCtrl.text.replaceAll(',', '.'));
-    final city = double.tryParse(_cityConsCtrl.text.replaceAll(',', '.'));
-    final hwy = double.tryParse(_hwyConsCtrl.text.replaceAll(',', '.'));
-    final dist = double.tryParse(_distanceCtrl.text.replaceAll(',', '.'));
-    final mon = double.tryParse(_monthlyKmCtrl.text.replaceAll(',', '.'));
+    final price = double.tryParse(_fuelPriceCtrl.text.replaceAll(',', '.'));
+    final oneWay = double.tryParse(_oneWayKmCtrl.text.replaceAll(',', '.'));
+    final cons = double.tryParse(_consCtrl.text.replaceAll(',', '.'));
+    final monthlyKm =
+        double.tryParse(_monthlyKmCtrl.text.replaceAll(',', '.')) ?? 0;
 
-    if ([p, city, hwy, dist, mon].any((e) => e == null || e!.isNaN || e! < 0)) {
-      _snack('Lütfen tüm alanları doğru ve pozitif girin.');
+    if ([price, oneWay, cons].any((e) => e == null || e!.isNaN || e! <= 0)) {
+      _snack('Lütfen yakıt fiyatı, mesafe ve tüketimi doğru girin.');
       return;
     }
 
-    final inputs = FuelInputs(
+    final totalKm = (_roundTrip ? 2.0 : 1.0) * oneWay!;
+    final inputs = SimpleInputs(
       fuelType: _fuelType,
-      fuelPriceTLperL: p!,
-      cityLper100: city!,
-      hwyLper100: hwy!,
-      cityShare: _cityShare,
-      correctionPct: _correctionPct,
-      distanceKm: dist!,
-      monthlyKm: mon!,
+      fuelPriceTLperL: price!,
+      distanceKm: totalKm,
+      lPer100km: cons!,
+      monthlyKm: monthlyKm > 0 ? monthlyKm : null,
     );
 
-    final r = FuelCalculator.compute(inputs);
-    setState(() { _result = r; _showResults = true; });
-    _carAnim.forward(from: 0);
-  }
-
-  void _snack(String msg) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Yakıt Maliyeti Hesaplayıcı')),
-      body: LayoutBuilder(
-        builder: (context, c) {
-          final wide = c.maxWidth >= 980;
-          final inputsPane = _InputsArea(
-            years: _years,
-            year: _year,
-            onYearChanged: (y) async { setState(() => _year = y); await _loadMakes(); },
-            loadingYears: _loadingYears,
-            makes: _makes,
-            make: _make,
-            onMakeChanged: (m) async { setState(() => _make = m); await _loadModels(); },
-            loadingMakes: _loadingMakes,
-            models: _models,
-            model: _model,
-            onModelChanged: (m) async { setState(() => _model = m); await _applyBestTrim(); },
-            loadingModels: _loadingModels,
-            loadingTrims: _loadingTrims,
-            fuelType: _fuelType,
-            onFuelTypeChanged: (v) => setState(() => _fuelType = v),
-            fuelPriceCtrl: _fuelPriceCtrl,
-            cityConsCtrl: _cityConsCtrl,
-            hwyConsCtrl: _hwyConsCtrl,
-            distanceCtrl: _distanceCtrl,
-            monthlyKmCtrl: _monthlyKmCtrl,
-            cityShare: _cityShare,
-            onCityShareChanged: (v) => setState(() => _cityShare = v),
-            correctionPct: _correctionPct,
-            onCorrectionChanged: (v) => setState(() => _correctionPct = v),
-            onCalculate: _calculate,
-            carMove: _carMove,
-          );
-
-          final resultsPane = _showResults && _result != null
-              ? _ResultsPanel(result: _result!)
-              : const _EmptyResults();
-
-          if (wide) {
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  flex: 5,
-                  child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: inputsPane),
-                ),
-                const VerticalDivider(width: 0),
-                Expanded(
-                  flex: 5,
-                  child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: resultsPane),
-                ),
-              ],
-            );
-          } else {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  inputsPane,
-                  const SizedBox(height: 8),
-                  const Divider(height: 0),
-                  const SizedBox(height: 8),
-                  resultsPane,
-                ],
-              ),
-            );
-          }
-        },
-      ),
-      bottomNavigationBar: _BottomBar(bannerAd: _bannerAd, isBannerReady: _isBannerReady),
-    );
-  }
-}
-
-// === INPUT ALANI ===
-class _InputsArea extends StatelessWidget {
-  const _InputsArea({
-    required this.years,
-    required this.year,
-    required this.onYearChanged,
-    required this.loadingYears,
-    required this.makes,
-    required this.make,
-    required this.onMakeChanged,
-    required this.loadingMakes,
-    required this.models,
-    required this.model,
-    required this.onModelChanged,
-    required this.loadingModels,
-    required this.loadingTrims,
-    required this.fuelType,
-    required this.onFuelTypeChanged,
-    required this.fuelPriceCtrl,
-    required this.cityConsCtrl,
-    required this.hwyConsCtrl,
-    required this.distanceCtrl,
-    required this.monthlyKmCtrl,
-    required this.cityShare,
-    required this.onCityShareChanged,
-    required this.correctionPct,
-    required this.onCorrectionChanged,
-    required this.onCalculate,
-    required this.carMove,
-  });
-
-  final List<int> years; final int? year; final ValueChanged<int?> onYearChanged; final bool loadingYears;
-  final List<Make> makes; final Make? make; final ValueChanged<Make?> onMakeChanged; final bool loadingMakes;
-  final List<Model> models; final Model? model; final ValueChanged<Model?> onModelChanged; final bool loadingModels; final bool loadingTrims;
-  final FuelType fuelType; final ValueChanged<FuelType> onFuelTypeChanged;
-  final TextEditingController fuelPriceCtrl, cityConsCtrl, hwyConsCtrl, distanceCtrl, monthlyKmCtrl;
-  final double cityShare; final ValueChanged<double> onCityShareChanged; final double correctionPct; final ValueChanged<double> onCorrectionChanged;
-  final VoidCallback onCalculate; final Animation<double> carMove;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Wrap(
-              spacing: 12, runSpacing: 12,
-              children: [
-                SizedBox(
-                  width: 220,
-                  child: DropdownButtonFormField<int>(
-                    value: year,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: 'Yıl',
-                      suffixIcon: loadingYears ? const Padding(padding: EdgeInsets.all(8), child: SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))) : null,
-                    ),
-                    items: years.map((y) => DropdownMenuItem(value: y, child: Text('$y'))).toList(),
-                    onChanged: loadingYears ? null : onYearChanged,
-                  ),
-                ),
-                SizedBox(
-                  width: 280,
-                  child: DropdownButtonFormField<Make>(
-                    value: make,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: 'Marka',
-                      suffixIcon: loadingMakes ? const Padding(padding: EdgeInsets.all(8), child: SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))) : null,
-                    ),
-                    items: makes.map((m) => DropdownMenuItem(value: m, child: Text(m.display))).toList(),
-                    onChanged: loadingMakes ? null : onMakeChanged,
-                  ),
-                ),
-                SizedBox(
-                  width: 320,
-                  child: DropdownButtonFormField<Model>(
-                    value: model,
-                    isExpanded: true,
-                    decoration: InputDecoration(
-                      labelText: 'Model',
-                      suffixIcon: (loadingModels || loadingTrims) ? const Padding(padding: EdgeInsets.all(8), child: SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))) : null,
-                    ),
-                    items: models.map((m) => DropdownMenuItem(value: m, child: Text(m.name))).toList(),
-                    onChanged: (loadingModels || loadingTrims) ? null : onModelChanged,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: [
-                    SizedBox(
-                      width: 260,
-                      child: DropdownButtonFormField<FuelType>(
-                        value: fuelType,
-                        isExpanded: true,
-                        decoration: const InputDecoration(labelText: 'Yakıt Türü'),
-                        items: FuelType.values.map((e) => DropdownMenuItem(value: e, child: Text(e.label))).toList(),
-                        onChanged: (v) => v != null ? onFuelTypeChanged(v) : null,
-                      ),
-                    ),
-                    SizedBox(
-                      width: 260,
-                      child: TextFormField(
-                        controller: fuelPriceCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'Yakıt Fiyatı (TL/L)', prefixIcon: Icon(Icons.local_gas_station_outlined)),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 260,
-                      child: TextFormField(
-                        controller: cityConsCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'Şehir içi (L/100km)'),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 260,
-                      child: TextFormField(
-                        controller: hwyConsCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'Şehir dışı (L/100km)'),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 260,
-                      child: TextFormField(
-                        controller: distanceCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'Yol (km)', prefixIcon: Icon(Icons.social_distance)),
-                      ),
-                    ),
-                    SizedBox(
-                      width: 260,
-                      child: TextFormField(
-                        controller: monthlyKmCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(labelText: 'Aylık km', prefixIcon: Icon(Icons.calendar_today_outlined)),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text('Sürüş profili: şehir içi oranı (%${(_clamp01(cityShare) * 100).round()})'),
-                Slider(value: _clamp01(cityShare), onChanged: onCityShareChanged, min: 0, max: 1, divisions: 20, label: '%${(cityShare * 100).round()}'),
-                const SizedBox(height: 8),
-                Text('Genel düzeltme: ${(correctionPct * 100).toStringAsFixed(0)}%'),
-                Slider(value: correctionPct.clamp(-0.15, 0.30), onChanged: onCorrectionChanged, min: -0.15, max: 0.30, divisions: 45, label: '${(correctionPct * 100).toStringAsFixed(0)}%'),
-                const SizedBox(height: 8),
-                const Text('İpucu: +%8 klima, +%3/100kg yük, +%2 düşük lastik, +%5 yoğun trafik gibi etkileri toplayıp düzeltmeye yaz.', style: TextStyle(fontSize: 12, color: Colors.black54)),
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton.icon(onPressed: onCalculate, icon: const Icon(Icons.calculate_outlined), label: const Text('HESAPLA')),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        _RoadAnimation(move: carMove),
-        const SizedBox(height: 8),
-        const _Legend(),
-      ],
-    );
-  }
-}
-
-class _RoadAnimation extends StatelessWidget {
-  const _RoadAnimation({required this.move});
-  final Animation<double> move;
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return SizedBox(
-      height: 120,
-      child: LayoutBuilder(builder: (context, c) {
-        return Container(
-          decoration: BoxDecoration(
-            color: scheme.surface,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: scheme.outlineVariant),
-          ),
-          child: Stack(children: [
-            Positioned.fill(child: CustomPaint(painter: _RoadPainter(scheme))),
-            AnimatedBuilder(
-              animation: move,
-              builder: (context, _) {
-                final trackW = c.maxWidth - 96; // 48 icon + kenarlar
-                final dx = 24.0 + (move.value * (trackW <= 0 ? 0 : trackW));
-                return Positioned(
-                  left: dx,
-                  bottom: 18,
-                  child: Transform.rotate(
-                    angle: math.sin(move.value * math.pi) * 0.03,
-                    child: Icon(Icons.directions_car_rounded, size: 48, color: scheme.primary),
-                  ),
-                );
-              },
-            ),
-          ]),
-        );
-      }),
-    );
-  }
-}
-
-class _RoadPainter extends CustomPainter {
-  _RoadPainter(this.scheme);
-  final ColorScheme scheme;
-  @override
-  void paint(Canvas canvas, Size size) {
-    final road = Paint()..color = scheme.surface..style = PaintingStyle.fill;
-    final dash = Paint()..color = scheme.onSurfaceVariant..strokeWidth = 4..strokeCap = StrokeCap.round;
-    final r = RRect.fromRectAndRadius(Rect.fromLTWH(8, size.height / 2 - 20, size.width - 16, 40), const Radius.circular(12));
-    canvas.drawRRect(r, road);
-    const gap = 24.0;
-    for (double x = 24; x < size.width - 24; x += gap * 2) {
-      canvas.drawLine(Offset(x, size.height / 2), Offset(x + gap, size.height / 2), dash);
+    final r = SimpleCalculator.compute(inputs);
+    if (mounted) {
+      setState(() => _report = FuelReport(inputs: inputs, result: r));
+      _carAnim.forward(from: 0);
     }
   }
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
 
-class _Legend extends StatelessWidget {
-  const _Legend();
+  void _snack(String msg) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+
+  // — UI
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.only(top: 4.0),
-      child: Text(
-        'Formüller:\nEtkin tüketim = (Şehir*oran + Ş.Dışı*(1-oran)) * (1 + düzeltme)\nMaliyet/km = (Etkin/100) * Fiyat(TL/L)\nSeyahat maliyeti = km * Maliyet/km\nYakıt litre = km * Etkin / 100',
-        style: TextStyle(fontSize: 12, color: Colors.black54),
+    final t = Theme.of(context);
+    final cs = t.colorScheme;
+
+    // Üst başlık + logo rozeti (marka seçiliyse)
+    final header = Stack(
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          decoration: BoxDecoration(
+            color: cs.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: cs.outlineVariant),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Yakıt Hesaplayıcı',
+                style: t.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '3 adımda maliyetini öğren. İstersen araç seçimiyle otomatik tüketim önerisi al.',
+                style: t.textTheme.bodySmall?.copyWith(
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (_make != null)
+          Positioned(
+            right: 12,
+            top: 12,
+            child: SafeArea(
+              child: BrandLogo(
+                brand: _make!.display, // örn: "Mercedes-Benz"
+                size: 36,
+              ),
+            ),
+          ),
+      ],
+    );
+
+    // Küçük ek UX: listeler boşsa “Yeniden Dene”
+    Widget _retryBtn(VoidCallback onTap) => Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: onTap,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Yeniden dene'),
+          ),
+        );
+
+    return Scaffold(
+      appBar:
+          AppBar(title: const Text('Yakıt Krş Hesaplama'), centerTitle: true),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            header,
+
+            // — ARAÇ SEÇİMİ (OPSİYONEL)
+            _Section(
+              icon: Icons.directions_car_filled_rounded,
+              title: 'Araç Seçimi (Opsiyonel)',
+              subtitle:
+                  'Seçerseniz tüketim & yakıt türü otomatik önerilir ve marka logosu görünür.',
+              child: Column(
+                children: [
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      SizedBox(
+                        width: 160,
+                        child: DropdownButtonFormField<int>(
+                          value: _year,
+                          isExpanded: true,
+                          decoration: InputDecoration(
+                            labelText: 'Yıl',
+                            helperText: 'Araç model yılı.',
+                            suffixIcon: _loadingYears
+                                ? const Padding(
+                                    padding: EdgeInsets.all(8),
+                                    child: SizedBox(
+                                      height: 18,
+                                      width: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                  )
+                                : null,
+                          ),
+                          items: _years
+                              .map(
+                                (y) => DropdownMenuItem(
+                                  value: y,
+                                  child: Text('$y'),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: _loadingYears
+                              ? null
+                              : (y) async {
+                                  if (mounted) setState(() => _year = y);
+                                  await _loadMakes();
+                                },
+                        ),
+                      ),
+                      SizedBox(
+                        width: 220,
+                        child: DropdownButtonFormField<Make>(
+                          value: _make,
+                          isExpanded: true,
+                          decoration: InputDecoration(
+                            labelText: 'Marka',
+                            helperText: 'Örn: BMW, Toyota...',
+                            suffixIcon: _loadingMakes
+                                ? const Padding(
+                                    padding: EdgeInsets.all(8),
+                                    child: SizedBox(
+                                      height: 18,
+                                      width: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                  )
+                                : null,
+                          ),
+                          items: _makes
+                              .map(
+                                (m) => DropdownMenuItem(
+                                  value: m,
+                                  child: Text(m.display),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: _loadingMakes
+                              ? null
+                              : (m) async {
+                                  if (mounted) setState(() => _make = m);
+                                  await _loadModels();
+                                },
+                        ),
+                      ),
+                      SizedBox(
+                        width: 260,
+                        child: DropdownButtonFormField<Model>(
+                          value: _model,
+                          isExpanded: true,
+                          decoration: InputDecoration(
+                            labelText: 'Model',
+                            helperText: 'Model seçilince tüketim önerilir.',
+                            suffixIcon: (_loadingModels || _loadingTrims)
+                                ? const Padding(
+                                    padding: EdgeInsets.all(8),
+                                    child: SizedBox(
+                                      height: 18,
+                                      width: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                  )
+                                : null,
+                          ),
+                          items: _models
+                              .map(
+                                (m) => DropdownMenuItem(
+                                  value: m,
+                                  child: Text(m.name),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (_loadingModels || _loadingTrims)
+                              ? null
+                              : (m) async {
+                                  if (mounted) setState(() => _model = m);
+                                  await _applyBestTrimToInputs();
+                                },
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (!_loadingMakes && _makes.isEmpty) _retryBtn(_loadMakes),
+                  if (!_loadingModels && _make != null && _models.isEmpty)
+                    _retryBtn(_loadModels),
+                  const SizedBox(height: 6),
+                  const _HintRow(
+                    text:
+                        'Marka seçildiğinde sağ-üstte logoyu görürsünüz. Model seçerseniz tüketim ve yakıt türü otomatik önerilir.',
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 14),
+
+            // — HIZLI HESAP
+            _Section(
+              icon: Icons.flash_on_rounded,
+              title: 'Hızlı Hesap',
+              subtitle: 'Yeni başlayanlar için önerilir.',
+              child: Column(
+                children: [
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      SizedBox(
+                        width: 260,
+                        child: TextFormField(
+                          controller: _fuelPriceCtrl,
+                          keyboardType:
+                              const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: 'Yakıt Fiyatı (TL/L)',
+                            helperText: 'Pompa fiyatını yaz. Örn: 45.3',
+                            prefixIcon:
+                                Icon(Icons.local_gas_station_outlined),
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 240,
+                        child: TextFormField(
+                          controller: _oneWayKmCtrl,
+                          keyboardType:
+                              const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: 'Tek yön mesafe (km)',
+                            helperText:
+                                'Örn: 30 km. Gidiş-dönüşü aşağıdan aç.',
+                            prefixIcon: Icon(Icons.straighten),
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 220,
+                        child: SwitchListTile(
+                          value: _roundTrip,
+                          onChanged: (v) =>
+                              setState(() => _roundTrip = v),
+                          dense: true,
+                          title: const Text('Gidiş-dönüş'),
+                          subtitle: Text(
+                            'Açık ise mesafe 2× alınır',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(color: cs.onSurfaceVariant),
+                          ),
+                          contentPadding: EdgeInsets.zero,
+                          controlAffinity:
+                              ListTileControlAffinity.leading,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      SizedBox(
+                        width: 240,
+                        child: DropdownButtonFormField<FuelType>(
+                          value: _fuelType,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Yakıt türü',
+                            helperText:
+                                'Bilmiyorsanız benzin seçili kalsın.',
+                          ),
+                          items: FuelType.values
+                              .map(
+                                (e) => DropdownMenuItem(
+                                  value: e,
+                                  child: Text(e.label),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (v) =>
+                              setState(() => _fuelType = v ?? _fuelType),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 240,
+                        child: TextFormField(
+                          controller: _consCtrl,
+                          keyboardType:
+                              const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: 'Tüketim (L/100km)',
+                            helperText:
+                                'Bilmiyorsanız 7.5 iyi bir başlangıç.',
+                            prefixIcon: Icon(Icons.speed),
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 240,
+                        child: TextFormField(
+                          controller: _monthlyKmCtrl,
+                          keyboardType:
+                              const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: 'Aylık km (opsiyonel)',
+                            helperText:
+                                'Aylık maliyeti de görmek isterseniz yazın.',
+                            prefixIcon:
+                                Icon(Icons.calendar_today_outlined),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final v in const [5.5, 6.5, 7.5, 8.5, 10.0])
+                          ChoiceChip(
+                            label:
+                                Text('${v.toStringAsFixed(1)} L/100km'),
+                            selected:
+                                _consCtrl.text == v.toStringAsFixed(1),
+                            onSelected: (_) => setState(
+                              () => _consCtrl.text =
+                                  v.toStringAsFixed(1),
+                            ),
+                          ),
+                        ActionChip(
+                          label: const Text('Bilmiyorum (7.5)'),
+                          onPressed: () =>
+                              setState(() => _consCtrl.text = '7.5'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  _HintRow(text: _fuelType.hint),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 16),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.icon(
+                onPressed: _calculate,
+                icon: const Icon(Icons.calculate_outlined),
+                label: const Text('HESAPLA'),
+              ),
+            ),
+
+            const SizedBox(height: 12),
+            _RoadAnimation(move: _carMove),
+            const SizedBox(height: 8),
+
+            if (_report != null) _Results(report: _report!),
+            if (_report == null)
+              const Padding(
+                padding: EdgeInsets.all(24.0),
+                child: Text(
+                  'Sonuç görmek için "HESAPLA"ya basın.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+          ],
+        ),
+      ),
+      bottomNavigationBar: _BottomBar(
+        bannerAd: _bannerAd,
+        isBannerReady: _isBannerReady,
       ),
     );
   }
 }
 
-class _EmptyResults extends StatelessWidget {
-  const _EmptyResults();
-  @override
-  Widget build(BuildContext context) => const Padding(
-        padding: EdgeInsets.all(24.0),
-        child: Text('Detaylı rapor için "HESAPLA" butonunu kullanın.', textAlign: TextAlign.center),
-      );
-}
+// ==== FOOTER ====
+class AppFooter extends StatelessWidget {
+  const AppFooter({super.key});
 
-class _ResultsPanel extends StatelessWidget {
-  const _ResultsPanel({required this.result});
-  final FuelResult result;
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Container(
+      decoration: BoxDecoration(
+        color: cs.surface,
+        border: Border(top: BorderSide(color: cs.outlineVariant)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Row(
         children: [
-          Text('Özet', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              _MetricCard(icon: Icons.speed, title: 'Etkin tüketim', value: '${result.effectiveLper100.toStringAsFixed(2)} L/100km'),
-              _MetricCard(icon: Icons.payments_outlined, title: 'Maliyet/km', value: '₺ ${result.costPerKmTL.toStringAsFixed(2)}'),
-              _MetricCard(icon: Icons.local_gas_station_outlined, title: 'Seyahat litre', value: '${result.tripLiters.toStringAsFixed(2)} L'),
-              _MetricCard(icon: Icons.route, title: 'Seyahat maliyeti', value: '₺ ${result.tripCostTL.toStringAsFixed(2)}'),
-              _MetricCard(icon: Icons.calendar_month_outlined, title: 'Aylık maliyet', value: '₺ ${result.monthlyCostTL.toStringAsFixed(0)}'),
-              _MetricCard(icon: Icons.factory_outlined, title: 'Tahmini CO₂', value: '${result.tripCO2kg.toStringAsFixed(1)} kg'),
-            ],
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: Image.asset(
+              'assets/logos/logolab.png',
+              height: 20,
+              fit: BoxFit.contain,
+              errorBuilder: (_, __, ___) =>
+                  Icon(Icons.person, size: 20, color: cs.primary),
+            ),
           ),
-          const SizedBox(height: 16),
-          Text('Rapor (detay)', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 8),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: DefaultTextStyle(
-                style: Theme.of(context).textTheme.bodyMedium!,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _row('Yakıt türü', result.inputs.fuelType.label),
-                    _row('Yakıt fiyatı', '₺ ${_fmt(result.inputs.fuelPriceTLperL)} / L'),
-                    _row('Şehir içi tüketim', '${_fmt(result.inputs.cityLper100)} L/100km'),
-                    _row('Şehir dışı tüketim', '${_fmt(result.inputs.hwyLper100)} L/100km'),
-                    _row('Şehir oranı', '%${(result.inputs.cityShare * 100).round()}'),
-                    _row('Genel düzeltme', '${(result.inputs.correctionPct * 100).toStringAsFixed(0)}%'),
-                    const Divider(),
-                    _row('Etkin tüketim', '${_fmt(result.effectiveLper100)} L/100km'),
-                    _row('Maliyet / km', '₺ ${_fmt(result.costPerKmTL)}'),
-                    _row('Seyahat mesafesi', '${_fmt(result.inputs.distanceKm)} km'),
-                    _row('Seyahat yakıtı', '${_fmt(result.tripLiters)} L'),
-                    _row('Seyahat maliyeti', '₺ ${_fmt(result.tripCostTL)}'),
-                    _row('Aylık km', '${_fmt(result.inputs.monthlyKm)}'),
-                    _row('Aylık maliyet', '₺ ${_fmt(result.monthlyCostTL)}'),
-                    _row('Tahmini CO₂ (seyahat)', '${_fmt(result.tripCO2kg)} kg'),
-                    const SizedBox(height: 6),
-                    Text('CO₂ katsayıları (yaklaşık): Benzin 2.31 kg/L, Dizel 2.68 kg/L, LPG 1.51 kg/L.',
-                        style: Theme.of(context).textTheme.bodySmall!.copyWith(color: cs.onSurfaceVariant)),
-                  ],
-                ),
-              ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Created: NEO KLOTHO',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context)
+                  .textTheme
+                  .labelMedium
+                  ?.copyWith(color: cs.onSurfaceVariant),
             ),
           ),
         ],
       ),
     );
   }
+}
 
-  Widget _row(String a, String b) => Padding(
+// — Bölüm kabı
+class _Section extends StatelessWidget {
+  const _Section({
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    required this.child,
+  });
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context);
+    final cs = t.colorScheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  height: 38,
+                  width: 38,
+                  decoration: BoxDecoration(
+                    color: cs.primaryContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(icon, color: cs.onPrimaryContainer),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: t.textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                      if (subtitle != null)
+                        Text(
+                          subtitle!,
+                          style: t.textTheme.bodySmall
+                              ?.copyWith(color: cs.onSurfaceVariant),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HintRow extends StatelessWidget {
+  const _HintRow({required this.text});
+  final String text;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.info_outline, size: 16, color: cs.primary),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            text,
+            style: const TextStyle(fontSize: 12, color: Colors.black54),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// === SONUÇLAR ===
+class _Results extends StatelessWidget {
+  const _Results({required this.report});
+  final FuelReport report;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = report.result;
+    final i = report.inputs;
+    final t = Theme.of(context);
+
+    final total = i.distanceKm;
+    final pts = List.generate(21, (k) {
+      final x = total * (k / 20.0);
+      final y = x * r.costPerKmTL;
+      return Offset(x, y);
+    });
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Özet', style: t.textTheme.titleLarge),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _MetricCard(
+              icon: Icons.speed,
+              title: 'Tüketim',
+              value: '${i.lPer100km.toStringAsFixed(1)} L/100km',
+            ),
+            _MetricCard(
+              icon: Icons.straighten,
+              title: 'Toplam mesafe',
+              value: '${_fmt(i.distanceKm)} km',
+            ),
+            _MetricCard(
+              icon: Icons.local_gas_station_outlined,
+              title: 'Seyahat litre',
+              value: '${_fmt(r.tripLiters)} L',
+            ),
+            _MetricCard(
+              icon: Icons.payments_outlined,
+              title: 'Maliyet / km',
+              value: '₺ ${_fmt(r.costPerKmTL)}',
+            ),
+            _MetricCard(
+              icon: Icons.route,
+              title: 'Seyahat maliyeti',
+              value: '₺ ${_fmt(r.tripCostTL)}',
+            ),
+            _MetricCard(
+              icon: Icons.factory_outlined,
+              title: 'CO₂',
+              value: '${_fmt(r.tripCO2kg)} kg',
+            ),
+            if (r.monthlyCostTL != null)
+              _MetricCard(
+                icon: Icons.calendar_month_outlined,
+                title: 'Aylık maliyet',
+                value: '₺ ${_fmt(r.monthlyCostTL!)}',
+              ),
+          ],
+        ),
+        const SizedBox(height: 16),
+
+        Text('Grafikler', style: t.textTheme.titleLarge),
+        const SizedBox(height: 8),
+
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: SizedBox(
+              height: 180,
+              child: _LineChart(
+                points: pts,
+                xLabel: 'Mesafe (km)',
+                yLabel: 'Maliyet (TL)',
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: SizedBox(
+              height: 180,
+              child: _BarChart(
+                bars: [
+                  BarDatum(label: 'Litre', value: r.tripLiters),
+                  BarDatum(label: 'TL', value: r.tripCostTL),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        Text('Detaylı Rapor', style: t.textTheme.titleLarge),
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _kv('Yakıt türü', i.fuelType.label),
+                _kv('Yakıt fiyatı', '₺ ${_fmt(i.fuelPriceTLperL)} / L'),
+                _kv('Tüketim', '${_fmt(i.lPer100km)} L/100km'),
+                _kv('Toplam mesafe', '${_fmt(i.distanceKm)} km'),
+                if (i.monthlyKm != null)
+                  _kv('Aylık km', '${_fmt(i.monthlyKm!)}'),
+                const Divider(),
+                _kv('Seyahat yakıtı', '${_fmt(r.tripLiters)} L'),
+                _kv('Maliyet / km', '₺ ${_fmt(r.costPerKmTL)}'),
+                _kv('Seyahat maliyeti', '₺ ${_fmt(r.tripCostTL)}'),
+                if (r.monthlyCostTL != null)
+                  _kv('Aylık maliyet', '₺ ${_fmt(r.monthlyCostTL!)}'),
+                _kv('CO₂ (seyahat)', '${_fmt(r.tripCO2kg)} kg'),
+                const SizedBox(height: 6),
+                const _HintRow(
+                  text:
+                      'CO₂ katsayıları yaklaşık değerlerdir: Benzin 2.31 kg/L, Dizel 2.68 kg/L, LPG 1.51 kg/L.',
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _kv(String k, String v) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(children: [Expanded(child: Text(a)), const SizedBox(width: 8), Flexible(child: Text(b, textAlign: TextAlign.right, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)))]),
+        child: Row(
+          children: [
+            Expanded(child: Text(k)),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                v,
+                textAlign: TextAlign.right,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
       );
 }
 
 class _MetricCard extends StatelessWidget {
-  const _MetricCard({required this.icon, required this.title, required this.value});
-  final IconData icon; final String title; final String value;
+  const _MetricCard({
+    required this.icon,
+    required this.title,
+    required this.value,
+  });
+  final IconData icon;
+  final String title;
+  final String value;
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -650,134 +963,417 @@ class _MetricCard extends StatelessWidget {
       child: Card(
         child: Padding(
           padding: const EdgeInsets.all(16),
-          child: Row(children: [
-            Container(height: 44, width: 44, decoration: BoxDecoration(color: cs.primaryContainer, borderRadius: BorderRadius.circular(12)), child: Icon(icon, color: cs.onPrimaryContainer)),
-            const SizedBox(width: 12),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(title, style: const TextStyle(fontSize: 13, color: Colors.black54)),
-              const SizedBox(height: 4),
-              Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-            ])),
-          ]),
+          child: Row(
+            children: [
+              Container(
+                height: 44,
+                width: 44,
+                decoration: BoxDecoration(
+                  color: cs.primaryContainer,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, color: cs.onPrimaryContainer),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: Colors.black54,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-// === Hesaplama ===
+// === Grafikler ===
+class _LineChart extends StatelessWidget {
+  const _LineChart({
+    required this.points,
+    required this.xLabel,
+    required this.yLabel,
+  });
+  final List<Offset> points;
+  final String xLabel;
+  final String yLabel;
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _LineChartPainter(
+        points: points,
+        xLabel: xLabel,
+        yLabel: yLabel,
+        labelStyle: Theme.of(context).textTheme.labelSmall,
+      ),
+    );
+  }
+}
 
+class _LineChartPainter extends CustomPainter {
+  _LineChartPainter({
+    required this.points,
+    required this.xLabel,
+    required this.yLabel,
+    this.labelStyle,
+  });
+  final List<Offset> points;
+  final String xLabel, yLabel;
+  final TextStyle? labelStyle;
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (points.isEmpty) return;
+    final pad = 28.0;
+    final plot = Rect.fromLTWH(
+      pad,
+      8,
+      size.width - pad - 8,
+      size.height - pad - 16,
+    );
+    final minX = 0.0, maxX = points.last.dx;
+    double minY = 0.0, maxY = 0.0;
+    for (final p in points) {
+      minY = math.min(minY, p.dy);
+      maxY = math.max(maxY, p.dy);
+    }
+    if (maxY <= 0) maxY = 1.0;
+    double sx(double x) =>
+        plot.left + (x - minX) / (maxX == 0 ? 1 : maxX) * plot.width;
+    double sy(double y) =>
+        plot.bottom - (y - minY) / (maxY - minY + 1e-9) * plot.height;
+    final grid = Paint()
+      ..color = const Color(0x11000000)
+      ..strokeWidth = 1;
+    for (int i = 0; i <= 4; i++) {
+      final yy = plot.top + i * plot.height / 4;
+      canvas.drawLine(Offset(plot.left, yy), Offset(plot.right, yy), grid);
+    }
+    final axis = Paint()
+      ..color = const Color(0x33000000)
+      ..strokeWidth = 1.2;
+    canvas.drawLine(
+      Offset(plot.left, plot.bottom),
+      Offset(plot.right, plot.bottom),
+      axis,
+    );
+    canvas.drawLine(
+      Offset(plot.left, plot.bottom),
+      Offset(plot.left, plot.top),
+      axis,
+    );
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5
+      ..color = Colors.blue;
+    final path = Path();
+    for (int i = 0; i < points.length; i++) {
+      final p = Offset(sx(points[i].dx), sy(points[i].dy));
+      if (i == 0) {
+        path.moveTo(p.dx, p.dy);
+      } else {
+        path.lineTo(p.dx, p.dy);
+      }
+    }
+    canvas.drawPath(path, line);
+    final tpX = TextPainter(
+      text: TextSpan(text: xLabel, style: labelStyle),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tpX.paint(canvas, Offset(plot.center.dx - tpX.width / 2, plot.bottom + 4));
+    final tpY = TextPainter(
+      text: TextSpan(text: yLabel, style: labelStyle),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tpY.paint(canvas, const Offset(4, 4));
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+}
+
+class BarDatum {
+  final String label;
+  final double value;
+  BarDatum({required this.label, required this.value});
+}
+
+class _BarChart extends StatelessWidget {
+  const _BarChart({required this.bars});
+  final List<BarDatum> bars;
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+        painter: _BarPainter(bars, Theme.of(context).textTheme.labelSmall),
+      );
+}
+
+class _BarPainter extends CustomPainter {
+  _BarPainter(this.bars, this.labelStyle);
+  final List<BarDatum> bars;
+  final TextStyle? labelStyle;
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (bars.isEmpty) return;
+    final pad = 20.0;
+    final plot = Rect.fromLTWH(pad, 8, size.width - 2 * pad, size.height - 32);
+    final maxV =
+        bars.map((b) => b.value.abs()).fold<double>(0, (a, b) => math.max(a, b));
+    final bw = plot.width / (bars.length * 2 - 1);
+    final axis = Paint()
+      ..color = const Color(0x33000000)
+      ..strokeWidth = 1.2;
+    canvas.drawLine(
+      Offset(plot.left, plot.bottom),
+      Offset(plot.right, plot.bottom),
+      axis,
+    );
+    for (int i = 0; i < bars.length; i++) {
+      final x = plot.left + i * 2 * bw;
+      final h = maxV == 0 ? 0 : (bars[i].value / maxV) * plot.height;
+      final r = RRect.fromRectAndRadius(
+        Rect.fromLTWH(x.toDouble(), (plot.bottom - h).toDouble(),
+            bw.toDouble(), h.toDouble()),
+        const Radius.circular(6),
+      );
+      final paint = Paint()..color = Colors.blue.withOpacity(0.3 + 0.2 * i);
+      canvas.drawRRect(r, paint);
+      final tp = TextPainter(
+        text: TextSpan(text: bars[i].label, style: labelStyle),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: bw + 12);
+      tp.paint(
+        canvas,
+        Offset(x - 6 + (bw + 12 - tp.width) / 2, plot.bottom + 4),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+}
+
+// === Hesaplama Modeli ===
 enum FuelType { gasoline, diesel, lpg }
 
 extension FuelTypeX on FuelType {
-  String get label => switch (this) { FuelType.gasoline => 'Benzin', FuelType.diesel => 'Dizel', FuelType.lpg => 'LPG' };
-  double get co2KgPerLiter => switch (this) { FuelType.gasoline => 2.31, FuelType.diesel => 2.68, FuelType.lpg => 1.51 };
+  String get label => switch (this) {
+        FuelType.gasoline => 'Benzin',
+        FuelType.diesel => 'Dizel',
+        FuelType.lpg => 'LPG',
+      };
+  double get co2KgPerLiter => switch (this) {
+        FuelType.gasoline => 2.31,
+        FuelType.diesel => 2.68,
+        FuelType.lpg => 1.51,
+      };
+  String get hint => switch (this) {
+        FuelType.gasoline =>
+          'Kompakt benzinli araçlar çoğunlukla 6.5–8.5 L/100km.',
+        FuelType.diesel => 'Dizel araçlar genelde 5.0–7.0 L/100km.',
+        FuelType.lpg => 'LPG’de 8.0–10.0 L/100km yaygın.',
+      };
   static FuelType fromLabel(String s) {
     final t = s.toLowerCase();
     if (t.contains('diesel') || t.contains('dizel')) return FuelType.diesel;
-    if (t.contains('lpg') || t.contains('autogas') || t.contains('gaz')) return FuelType.lpg;
+    if (t.contains('lpg') || t.contains('autogas') || t.contains('gaz')) {
+      return FuelType.lpg;
+    }
     return FuelType.gasoline;
   }
 }
 
-class FuelInputs {
-  final FuelType fuelType; final double fuelPriceTLperL; final double cityLper100; final double hwyLper100; final double cityShare; final double correctionPct; final double distanceKm; final double monthlyKm;
-  const FuelInputs({required this.fuelType, required this.fuelPriceTLperL, required this.cityLper100, required this.hwyLper100, required this.cityShare, required this.correctionPct, required this.distanceKm, required this.monthlyKm});
+class SimpleInputs {
+  final FuelType fuelType;
+  final double fuelPriceTLperL;
+  final double distanceKm; // toplam (gidiş-dönüş dahil)
+  final double lPer100km; // tahmini tüketim
+  final double? monthlyKm; // opsiyonel
+  const SimpleInputs({
+    required this.fuelType,
+    required this.fuelPriceTLperL,
+    required this.distanceKm,
+    required this.lPer100km,
+    this.monthlyKm,
+  });
 }
 
-class FuelResult {
-  final FuelInputs inputs; final double effectiveLper100; final double costPerKmTL; final double tripLiters; final double tripCostTL; final double monthlyCostTL; final double tripCO2kg;
-  const FuelResult({required this.inputs, required this.effectiveLper100, required this.costPerKmTL, required this.tripLiters, required this.tripCostTL, required this.monthlyCostTL, required this.tripCO2kg});
+class FuelCalcResult {
+  final double costPerKmTL;
+  final double tripLiters;
+  final double tripCostTL;
+  final double? monthlyCostTL;
+  final double tripCO2kg;
+  const FuelCalcResult({
+    required this.costPerKmTL,
+    required this.tripLiters,
+    required this.tripCostTL,
+    required this.tripCO2kg,
+    this.monthlyCostTL,
+  });
 }
 
-class FuelCalculator {
-  static FuelResult compute(FuelInputs i) {
-    final cityShare = _clamp01(i.cityShare);
-    final mix = i.cityLper100 * cityShare + i.hwyLper100 * (1 - cityShare);
-    final effective = mix * (1 + i.correctionPct);
-    final costPerKm = (effective / 100.0) * i.fuelPriceTLperL;
-    final tripLiters = i.distanceKm * effective / 100.0;
+class SimpleCalculator {
+  static FuelCalcResult compute(SimpleInputs i) {
+    final costPerKm = (i.lPer100km / 100.0) * i.fuelPriceTLperL;
+    final liters = i.distanceKm * i.lPer100km / 100.0;
     final tripCost = i.distanceKm * costPerKm;
-    final monthlyCost = i.monthlyKm * costPerKm;
-    final co2 = tripLiters * i.fuelType.co2KgPerLiter;
-    return FuelResult(inputs: i, effectiveLper100: effective, costPerKmTL: costPerKm, tripLiters: tripLiters, tripCostTL: tripCost, monthlyCostTL: monthlyCost, tripCO2kg: co2);
+    final monthly =
+        (i.monthlyKm != null && i.monthlyKm! > 0) ? i.monthlyKm! * costPerKm : null;
+    final co2 = liters * i.fuelType.co2KgPerLiter;
+    return FuelCalcResult(
+      costPerKmTL: costPerKm,
+      tripLiters: liters,
+      tripCostTL: tripCost,
+      tripCO2kg: co2,
+      monthlyCostTL: monthly,
+    );
   }
 }
 
-// === CarQuery MODELLERİ & SERVİS ===
-class Make { final String id; final String display; Make({required this.id, required this.display}); }
-class Model { final String name; final String makeId; Model({required this.name, required this.makeId}); }
-class TrimData { final String fuelTypeLabel; final double? cityLper100; final double? hwyLper100; TrimData({required this.fuelTypeLabel, this.cityLper100, this.hwyLper100}); }
-class YearRange { final int min; final int max; YearRange(this.min, this.max); }
+class FuelReport {
+  final SimpleInputs inputs;
+  final FuelCalcResult result;
+  const FuelReport({required this.inputs, required this.result});
+}
 
-class CarQueryService {
-  static const _base = 'https://www.carqueryapi.com/api/0.3/';
+// — MODELLER & vPIC SERVİS —
+class Make {
+  final String id;        // vPIC: Make_ID (stringe çevirdik)
+  final String display;   // vPIC: Make_Name
+  Make({required this.id, required this.display});
+}
+
+class Model {
+  final String name;
+  final String makeId;
+  Model({required this.name, required this.makeId});
+}
+
+class TrimData {
+  final String fuelTypeLabel;
+  final double? cityLper100;
+  final double? hwyLper100;
+  TrimData({required this.fuelTypeLabel, this.cityLper100, this.hwyLper100});
+}
+
+class YearRange {
+  final int min;
+  final int max;
+  YearRange(this.min, this.max);
+}
+
+/// vPIC tabanlı ücretsiz veri servisi
+class VehicleDataService {
+  static const _base = 'https://vpic.nhtsa.dot.gov/api/vehicles';
+  static const _headers = {
+    'Accept': 'application/json',
+    'User-Agent': 'FlutterApp/1.0',
+  };
+
+  static Future<http.Response> _get(Uri uri) async {
+    http.Response? last;
+    for (int i = 0; i < 2; i++) {
+      try {
+        final res = await http
+            .get(uri, headers: _headers)
+            .timeout(const Duration(seconds: 15));
+        return res;
+      } catch (e) {
+        last = null;
+        if (i == 1) rethrow;
+      }
+    }
+    return last!;
+  }
 
   static Future<YearRange> getYears() async {
-    final uri = Uri.parse('$_base?callback=?&cmd=getYears');
-    final body = await _getText(uri);
-    final json = _decodeJsonp(body);
-    final years = json['Years'] as Map<String, dynamic>;
-    final min = int.parse(years['min_year']);
-    final max = int.parse(years['max_year']);
-    return YearRange(min, max);
+    final now = DateTime.now().year;
+    return YearRange(now - 24, now);
   }
 
+  /// vPIC yıl filtresiyle marka vermez; yaygın binek markaları getiriyoruz.
   static Future<List<Make>> getMakes({required int year}) async {
-    final uri = Uri.parse('$_base?callback=?&cmd=getMakes&year=$year');
-    final body = await _getText(uri);
-    final json = _decodeJsonp(body);
-    final list = (json['Makes'] as List).cast<Map<String, dynamic>>();
-    list.sort((a, b) => (a['make_display'] as String).compareTo(b['make_display'] as String));
-    return list.map((m) => Make(id: m['make_id'], display: m['make_display'])).toList();
+    final uri = Uri.parse('$_base/GetMakesForVehicleType/car?format=json');
+    final res = await _get(uri);
+    if (res.statusCode != 200) {
+      throw HttpException('HTTP ${res.statusCode}');
+    }
+    final map = json.decode(res.body) as Map<String, dynamic>;
+    final list = (map['Results'] as List).cast<Map<String, dynamic>>();
+    final makes = list
+        .map((m) => Make(
+              id: (m['MakeId'] ?? m['Make_ID']).toString(),
+              display: (m['MakeName'] ?? m['Make_Name']).toString(),
+            ))
+        .toList();
+    makes.sort((a, b) => a.display.compareTo(b.display));
+    return makes;
   }
 
-  static Future<List<Model>> getModels({required String makeId, int? year}) async {
-    final y = year != null ? '&year=$year' : '';
-    final uri = Uri.parse('$_base?callback=?&cmd=getModels&make=$makeId$y');
-    final body = await _getText(uri);
-    final json = _decodeJsonp(body);
-    final list = (json['Models'] as List).cast<Map<String, dynamic>>();
-    final models = list.map((m) => Model(name: m['model_name'], makeId: m['model_make_id'])).toList();
+  static Future<List<Model>> getModels({
+    required String makeName,
+    int? year,
+  }) async {
+    final y = year ?? DateTime.now().year;
+    // vPIC bu uçta marka adı ister (ID değil)
+    final encoded = Uri.encodeComponent(makeName);
+    final uri = Uri.parse(
+        '$_base/GetModelsForMakeYear/make/$encoded/modelyear/$y?format=json');
+    final res = await _get(uri);
+    if (res.statusCode != 200) {
+      throw HttpException('HTTP ${res.statusCode}');
+    }
+    final map = json.decode(res.body) as Map<String, dynamic>;
+    final list = (map['Results'] as List).cast<Map<String, dynamic>>();
+    final models = list
+        .map((m) => Model(
+              name: (m['Model_Name'] ?? m['ModelName']).toString(),
+              makeId: (m['Make_ID'] ?? m['MakeId'] ?? '').toString(),
+            ))
+        .toList();
     models.sort((a, b) => a.name.compareTo(b.name));
     return models;
   }
 
-  static Future<List<TrimData>> getTrims({required String makeId, required String modelName, int? year}) async {
-    final params = <String, String>{'cmd': 'getTrims', 'make': makeId, 'model': modelName, 'full_results': '1'};
-    if (year != null) params['year'] = '$year';
-    final qs = params.entries.map((e) => '${e.key}=${Uri.encodeQueryComponent(e.value)}').join('&');
-    final uri = Uri.parse('$_base?callback=?&$qs');
-    final body = await _getText(uri);
-    final json = _decodeJsonp(body);
-    final list = (json['Trims'] as List).cast<Map<String, dynamic>>();
-    double? toD(v) { if (v == null || (v is String && v.isEmpty)) return null; return double.tryParse(v.toString()); }
-    return list.map((t) => TrimData(
-      fuelTypeLabel: (t['model_engine_fuel'] as String? ?? 'Gasoline'),
-      cityLper100: toD(t['model_lkm_city']),
-      hwyLper100: toD(t['model_lkm_hwy']),
-    )).where((e) => e.cityLper100 != null || e.hwyLper100 != null).toList();
-  }
-
-  static Future<String> _getText(Uri uri) async {
-    final res = await http.get(uri, headers: const {'Accept': 'application/json'}).timeout(const Duration(seconds: 15));
-    if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
-    return res.body;
-  }
-
-  static Map<String, dynamic> _decodeJsonp(String body) {
-    final start = body.indexOf('{');
-    final end = body.lastIndexOf('}');
-    final jsonStr = (start >= 0 && end > start) ? body.substring(start, end + 1) : body;
-    return json.decode(jsonStr) as Map<String, dynamic>;
+  /// vPIC trims/tüketim sağlamaz → boş liste döneriz (UI bu durumu anlatıyor).
+  static Future<List<TrimData>> getTrims({
+    required String makeId,
+    required String modelName,
+    int? year,
+  }) async {
+    return <TrimData>[];
   }
 }
 
-// === Bottom bar (banner + footer) ===
+// — Alt bar
 class _BottomBar extends StatelessWidget {
-  const _BottomBar({super.key, required this.bannerAd, required this.isBannerReady});
+  const _BottomBar({
+    super.key,
+    required this.bannerAd,
+    required this.isBannerReady,
+  });
   final BannerAd? bannerAd;
   final bool isBannerReady;
+
   @override
   Widget build(BuildContext context) {
     return SafeArea(
@@ -790,51 +1386,66 @@ class _BottomBar extends StatelessWidget {
               height: bannerAd!.size.height.toDouble(),
               child: Center(child: AdWidget(ad: bannerAd!)),
             ),
-          const _AppFooter(),
+          const AppFooter(),
         ],
       ),
     );
   }
 }
 
-class _AppFooter extends StatelessWidget {
-  const _AppFooter();
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Container(
-      decoration: BoxDecoration(color: cs.surface, border: Border(top: BorderSide(color: cs.outlineVariant))),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      child: Row(
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: Image.asset('assets/oniklotho_logo.png', height: 20, fit: BoxFit.contain,
-              errorBuilder: (c, e, s) => Icon(Icons.person, size: 20, color: cs.primary),),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text('created: oniklotho', maxLines: 1, overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(color: cs.onSurfaceVariant),),
-          ),
-        ],
-      ),
-    );
-  }
+String _fmt(num v) {
+  if (v.abs() >= 100) return v.toStringAsFixed(0);
+  if (v.abs() >= 10) return v.toStringAsFixed(1);
+  return v.toStringAsFixed(2);
 }
-
-// === Yardımcılar ===
-double _clamp01(double v) => v.clamp(0.0, 1.0);
-String _fmt(num v) { if (v.abs() >= 100) return v.toStringAsFixed(0); if (v.abs() >= 10) return v.toStringAsFixed(1); return v.toStringAsFixed(2); }
-String _num(num v) { return v.toStringAsFixed(v.abs() >= 10 ? 1 : 2); }
 
 class AdIds {
-  // Oniklotho'nun gerçek AdMob birimleri (Android)
-  static String get bannerUnitId => Platform.isAndroid
-      ? 'ca-app-pub-4870041250013322/1150669171' // Banner (Android)
-      : 'ca-app-pub-3940256099942544/2934735716'; // iOS test banner (iOS ID gönderirsen güncelleriz)
+  static String get bannerUnitId =>
+      Platform.isAndroid
+          ? 'ca-app-pub-4870041250013322/1150669171'
+          : 'ca-app-pub-3940256099942544/2934735716';
+  static String get rewardedInterstitialUnitId =>
+      Platform.isAndroid
+          ? 'ca-app-pub-4870041250013322/3163083832'
+          : 'ca-app-pub-3940256099942544/6978759866';
+}
 
-  static String get rewardedInterstitialUnitId => Platform.isAndroid
-      ? 'ca-app-pub-4870041250013322/3163083832' // Ödüllü geçiş (Android)
-      : 'ca-app-pub-3940256099942544/6978759866'; // iOS test rewarded interstitial
+// === Road Animation Widget ===
+class _RoadAnimation extends StatelessWidget {
+  const _RoadAnimation({required this.move});
+  final Animation<double> move;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 56,
+      child: AnimatedBuilder(
+        animation: move,
+        builder: (context, child) {
+          final offset = move.value * 180;
+          return Stack(
+            alignment: Alignment.centerLeft,
+            children: [
+              Container(
+                height: 24,
+                margin: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              Positioned(
+                left: offset,
+                child: Icon(
+                  Icons.directions_car,
+                  size: 40,
+                  color: Colors.blue.shade700,
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 }

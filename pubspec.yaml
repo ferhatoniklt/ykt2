@@ -2,10 +2,10 @@ name: yakit_krs_hesap
 description: "A new Flutter project."
 publish_to: "none"
 
-version: 1.0.0+1
+version: 1.0.12+4
 
 environment:
-  sdk: ^3.7.2
+  sdk: ">=3.3.0 <4.0.0"   # ^3.7.2 çok katı olabilir; çözümlenmeyi kilitlemesin diye güvenli aralık
 
 dependencies:
   flutter:
@@ -21,23 +21,37 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^3.0.0
   flutter_launcher_icons: ^0.13.1
-  flutter_native_splash: ^2.3.5
+  flutter_native_splash: ^2.3.5   # istediğin sürüm bırakıldı
 
+# App icon (Android + iOS) — TEK KAYNAK DOSYA
 flutter_icons:
   android: true
   ios: true
-  image_path: "assets/icon/app_icon.png"
+  image_path: "assets/icon/app_icon2.png"   # <-- tüm ikon kaynağı burada
 
+# Splash — TEK KAYNAK DOSYA
 flutter_native_splash:
-  color: "#0D0D0D"
-  image: assets/splash/back22.png
   android: true
   ios: true
+  web: true
   fullscreen: true
+
+  # Aydınlık tema
+  color: "#0D0D0D"
+  image: assets/icon/app_icon2.png
+
+  # Koyu tema (istersen aynı görsel)
+  color_dark: "#0D0D0D"
+  image_dark: assets/icon/app_icon2.png
+
+  # Android 12 ZORUNLU BLOK
+  android_12:
+    color: "#0D0D0D"
+    image: assets/icon/app_icon2.png
+        # <-- splash görseli de aynı dosya
 
 flutter:
   uses-material-design: true
   assets:
     - assets/logos/
     - assets/icon/
-    - assets/splash/

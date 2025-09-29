@@ -1,4 +1,4 @@
-package com.example.yakit_krs_hesap
+package com.yakit_krs_hesap
 
 import io.flutter.embedding.android.FlutterActivity
 
